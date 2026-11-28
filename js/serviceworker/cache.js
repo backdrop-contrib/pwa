@@ -26,12 +26,16 @@
 
   // Exclude patterns are matched against the path within the site, so
   // '^/admin/' works when Backdrop is installed in a subdirectory.
+  // A pattern the browser can't read (PHP accepts some that JavaScript
+  // doesn't) must not be skipped: that would cache pages meant to be
+  // excluded. Exclude every page instead.
   const exclude = cache.exclude.reduce((list, pattern) => {
     try {
       list.push(new RegExp(pattern));
     }
     catch (error) {
-      console.error('Ignoring invalid exclude pattern', pattern, error);
+      console.error('Invalid exclude pattern: no pages will be cached', pattern, error);
+      list.push(/(?:)/);
     }
     return list;
   }, []);

@@ -500,3 +500,261 @@ function _pwa_is_site_path($path) {
 function _pwa_is_valid_regex($pattern) {
   return @preg_match('/' . str_replace('/', '\/', $pattern) . '/', '') !== FALSE;
 }
+
+/**
+ * Form constructor for the push notification settings.
+ */
+function pwa_admin_configuration_push($form, &$form_state) {
+  module_load_include('inc', 'pwa', 'pwa.push');
+  $config = config('pwa.settings');
+  $keys = pwa_push_vapid_keys();
+  $in_settings = (bool) settings_get('pwa_push_vapid');
+  $form['#config'] = 'pwa.settings';
+
+  $form['help'] = [
+    '#markup' => '<p>' . t('Logged-in users with the "Receive push notifications" permission can turn notifications on with the Notifications block. Modules send them with <code>pwa_push_send()</code>. On iPhone and iPad, notifications only work in the installed app (iOS 16.4 or later).') . '</p>',
+  ];
+
+  $form['keys'] = [
+    '#type' => 'fieldset',
+    '#title' => t('Keys'),
+  ];
+  if ($keys) {
+    $form['keys']['public'] = [
+      '#type' => 'item',
+      '#title' => t('Public key'),
+      '#markup' => '<code>' . check_plain($keys['public']) . '</code>',
+      '#description' => $in_settings ? t('Set in settings.php.') : t('The private key is stored in the database, not in the configuration files. To keep it out of the database, put both keys in settings.php as <code>$settings[\'pwa_push_vapid\']</code>.'),
+    ];
+  }
+  if (!$in_settings) {
+    if ($keys) {
+      $form['keys']['regenerate_confirm'] = [
+        '#type' => 'checkbox',
+        '#title' => t('I understand that new keys turn off notifications on every device until each user turns them on again'),
+      ];
+    }
+    $form['keys']['generate'] = [
+      '#type' => 'submit',
+      '#value' => $keys ? t('Generate new keys') : t('Generate keys'),
+      '#submit' => ['pwa_admin_configuration_push_generate'],
+      '#validate' => ['pwa_admin_configuration_push_generate_validate'],
+      '#limit_validation_errors' => [['regenerate_confirm']],
+    ];
+  }
+
+  $form['pwa_push_subject'] = [
+    '#type' => 'textfield',
+    '#title' => t('Contact for the push services'),
+    '#description' => t('A <code>mailto:</code> address or an <code>https://</code> URL, sent with every push so the push services can contact the site owner. Required.'),
+    '#default_value' => $config->get('pwa_push_subject'),
+    '#placeholder' => 'mailto:webmaster@example.com',
+    '#maxlength' => 255,
+  ];
+  $form['pwa_push_ttl'] = [
+    '#type' => 'select',
+    '#title' => t('Keep undelivered notifications for'),
+    '#description' => t('How long a push waits for a device that is off or offline.'),
+    '#options' => [
+      3600 => t('1 hour'),
+      6 * 3600 => t('6 hours'),
+      86400 => t('1 day'),
+      3 * 86400 => t('3 days'),
+      7 * 86400 => t('1 week'),
+      28 * 86400 => t('4 weeks'),
+    ],
+    '#default_value' => $config->get('pwa_push_ttl'),
+  ];
+
+  $count = db_query('SELECT COUNT(*) FROM {pwa_push_subscription}')->fetchField();
+  $form['status'] = [
+    '#type' => 'item',
+    '#title' => t('Subscribed devices'),
+    '#markup' => (int) $count,
+  ];
+
+  $form = system_settings_form($form);
+  $form['#submit'][] = 'pwa_admin_clear_cache';
+  if (pwa_push_enabled()) {
+    $form['actions']['test'] = [
+      '#type' => 'submit',
+      '#value' => t('Send me a test notification'),
+      '#submit' => ['pwa_admin_configuration_push_test'],
+      '#limit_validation_errors' => [],
+    ];
+  }
+  return $form;
+}
+
+/**
+ * Form validation handler for pwa_admin_configuration_push().
+ */
+function pwa_admin_configuration_push_validate($form, &$form_state) {
+  $subject = trim($form_state['values']['pwa_push_subject']);
+  $form_state['values']['pwa_push_subject'] = $subject;
+  $form_state['values']['pwa_push_ttl'] = (int) $form_state['values']['pwa_push_ttl'];
+  if ($subject === '') {
+    return;
+  }
+  if (strpos($subject, 'mailto:') === 0) {
+    $valid = valid_email_address(substr($subject, 7));
+  }
+  else {
+    $valid = strpos($subject, 'https://') === 0 && valid_url($subject, TRUE);
+  }
+  if (!$valid) {
+    form_set_error('pwa_push_subject', t('Enter a <code>mailto:</code> address or an <code>https://</code> URL.'));
+  }
+}
+
+/**
+ * Form validation handler: confirm before replacing the keys.
+ */
+function pwa_admin_configuration_push_generate_validate($form, &$form_state) {
+  if (isset($form['keys']['regenerate_confirm']) && empty($form_state['values']['regenerate_confirm'])) {
+    form_set_error('regenerate_confirm', t('Tick the box to confirm new keys.'));
+  }
+}
+
+/**
+ * Form submission handler: generate VAPID keys.
+ */
+function pwa_admin_configuration_push_generate($form, &$form_state) {
+  module_load_include('inc', 'pwa', 'pwa.push');
+  $keys = pwa_push_generate_keys();
+  if (!$keys) {
+    backdrop_set_message(t('The keys could not be generated. PHP\'s openssl extension needs a working openssl.cnf; set the OPENSSL_CONF environment variable to its path, or put keys made elsewhere in settings.php.'), 'error');
+    return;
+  }
+  state_set('pwa_push_vapid', $keys);
+  // Subscriptions made with the old key can't receive pushes.
+  $sids = db_query('SELECT sid FROM {pwa_push_subscription}')->fetchCol();
+  pwa_push_delete_subscriptions($sids);
+  cache_clear_all('pwa:', 'cache', TRUE);
+  backdrop_set_message(t('New keys generated.'));
+}
+
+/**
+ * Form submission handler: send a test notification to the current user.
+ */
+function pwa_admin_configuration_push_test($form, &$form_state) {
+  module_load_include('inc', 'pwa', 'pwa.push');
+  $sent = pwa_push_send([$GLOBALS['user']->uid], [
+    'title' => t('Test notification'),
+    'body' => t('Push notifications are working on @site.', ['@site' => config_get('system.core', 'site_name')]),
+    'url' => 'admin/config/system/pwa/push',
+  ]);
+  if ($sent) {
+    backdrop_set_message(format_plural($sent, 'Sent to 1 device.', 'Sent to @count devices.'));
+  }
+  else {
+    backdrop_set_message(t('Nothing was sent. Turn on notifications with the Notifications block first, on this or another device. Problems are recorded in the site log.'), 'warning');
+  }
+}
+
+/**
+ * Form constructor: send a push notification.
+ */
+function pwa_admin_push_send($form, &$form_state) {
+  module_load_include('inc', 'pwa', 'pwa.push');
+  $form['title'] = [
+    '#type' => 'textfield',
+    '#title' => t('Title'),
+    '#maxlength' => 200,
+    '#required' => TRUE,
+  ];
+  $form['body'] = [
+    '#type' => 'textarea',
+    '#title' => t('Text'),
+    '#rows' => 3,
+    '#maxlength' => 1000,
+  ];
+  $form['url'] = [
+    '#type' => 'textfield',
+    '#title' => t('Link'),
+    '#description' => t('A page on this site to open when the notification is tapped, for example <code>node/42</code>. Leave empty for the front page.'),
+    '#maxlength' => 255,
+  ];
+  $count = _pwa_push_subscription_query()->countQuery()->execute()->fetchField();
+  $form['recipients'] = [
+    '#type' => 'radios',
+    '#title' => t('Send to'),
+    '#options' => [
+      'all' => t('Everyone with notifications on (@count devices)', ['@count' => $count]),
+      'users' => t('These users'),
+    ],
+    '#default_value' => 'users',
+  ];
+  $form['users'] = [
+    '#type' => 'textfield',
+    '#title' => t('User names'),
+    '#description' => t('Separate names with commas.'),
+    '#default_value' => $GLOBALS['user']->name,
+    '#maxlength' => 1024,
+    '#states' => [
+      'visible' => [':input[name="recipients"]' => ['value' => 'users']],
+    ],
+  ];
+  $form['actions'] = ['#type' => 'actions'];
+  $form['actions']['submit'] = [
+    '#type' => 'submit',
+    '#value' => t('Send'),
+  ];
+  return $form;
+}
+
+/**
+ * Form validation handler for pwa_admin_push_send().
+ */
+function pwa_admin_push_send_validate($form, &$form_state) {
+  $values = &$form_state['values'];
+  $url = trim($values['url']);
+  if ($url !== '' && strpos(url($url, ['absolute' => TRUE]), $GLOBALS['base_url'] . '/') !== 0) {
+    form_set_error('url', t('The link must be a page on this site.'));
+  }
+  $uids = [];
+  if ($values['recipients'] === 'users') {
+    foreach (array_filter(array_map('trim', explode(',', $values['users']))) as $name) {
+      $account = user_load_by_name($name);
+      if (!$account) {
+        form_set_error('users', t('There is no user %name.', ['%name' => $name]));
+        continue;
+      }
+      $uids[] = (int) $account->uid;
+    }
+    if (!$uids && !form_get_errors()) {
+      form_set_error('users', t('Enter at least one user name.'));
+    }
+  }
+  $form_state['pwa_uids'] = $uids;
+}
+
+/**
+ * Form submission handler for pwa_admin_push_send().
+ */
+function pwa_admin_push_send_submit($form, &$form_state) {
+  module_load_include('inc', 'pwa', 'pwa.push');
+  $values = $form_state['values'];
+  $uids = $form_state['pwa_uids'];
+  if ($values['recipients'] === 'all') {
+    $query = _pwa_push_subscription_query();
+    $query->addField('s', 'uid');
+    $uids = $query->distinct()->execute()->fetchCol();
+  }
+  $uids = array_values(array_unique(array_map('intval', $uids)));
+  $notification = [
+    'title' => $values['title'],
+    'body' => $values['body'],
+    'url' => trim($values['url']),
+  ];
+  watchdog('pwa', 'Push notification %title sent to @count users.', [
+    '%title' => $values['title'],
+    '@count' => count($uids),
+  ]);
+  batch_set([
+    'title' => t('Sending notification'),
+    'operations' => [['pwa_push_batch_send', [$uids, $notification]]],
+    'finished' => 'pwa_push_batch_finished',
+    'file' => backdrop_get_path('module', 'pwa') . '/pwa.push.inc',
+  ]);
+}

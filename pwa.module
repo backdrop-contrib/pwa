@@ -35,8 +35,17 @@ function pwa_permission() {
     ],
     'administer pwa serviceworker' => [
       'title' => t('Administer Progressive Web App service worker'),
-      'description' => t('Set what the service worker caches and how.'),
+      'description' => t('Set what the service worker caches and how, and set up push notifications.'),
       'restrict access' => TRUE,
+    ],
+    'send pwa push notifications' => [
+      'title' => t('Send push notifications'),
+      'description' => t('Send a notification to any or all subscribed users.'),
+      'restrict access' => TRUE,
+    ],
+    'receive pwa push notifications' => [
+      'title' => t('Receive push notifications'),
+      'description' => t('Turn on notifications for their devices. Logged-in users only.'),
     ],
   ];
 }
@@ -124,8 +133,72 @@ function pwa_menu() {
     'type' => MENU_LOCAL_TASK,
     'weight' => 10,
   ];
+  $items['admin/config/system/pwa/push'] = [
+    'title' => 'Push notifications',
+    'page callback' => 'backdrop_get_form',
+    'page arguments' => ['pwa_admin_configuration_push'],
+    'access arguments' => ['administer pwa serviceworker'],
+    'file' => 'pwa.admin.inc',
+    'type' => MENU_LOCAL_TASK,
+    'weight' => 15,
+  ];
+
+  $items['admin/config/system/pwa/send'] = [
+    'title' => 'Send notification',
+    'page callback' => 'backdrop_get_form',
+    'page arguments' => ['pwa_admin_push_send'],
+    'access callback' => 'pwa_push_send_access',
+    'file' => 'pwa.admin.inc',
+    'type' => MENU_LOCAL_TASK,
+    'weight' => 20,
+  ];
+
+  // Push notifications: the page subscribes the device, and the service
+  // worker fetches its messages.
+  $items['pwa/push/subscription'] = [
+    'page callback' => 'pwa_push_subscription_page',
+    'access callback' => 'pwa_push_access',
+    'delivery callback' => 'pwa_deliver_json',
+    'file' => 'pwa.push.inc',
+    'type' => MENU_CALLBACK,
+  ];
+  $items['pwa/push/messages'] = [
+    'page callback' => 'pwa_push_messages_page',
+    'access callback' => 'pwa_push_access',
+    'delivery callback' => 'pwa_deliver_json',
+    'file' => 'pwa.push.inc',
+    'type' => MENU_CALLBACK,
+  ];
 
   return $items;
+}
+
+/**
+ * Access callback: users who may send notifications, once push is set up.
+ */
+function pwa_push_send_access() {
+  module_load_include('inc', 'pwa', 'pwa.push');
+  return user_access('send pwa push notifications') && pwa_push_enabled();
+}
+
+/**
+ * Implements hook_cron().
+ */
+function pwa_cron() {
+  // Messages nobody fetched in time.
+  $ttl = (int) config_get('pwa.settings', 'pwa_push_ttl');
+  db_delete('pwa_push_message')
+    ->condition('created', REQUEST_TIME - $ttl, '<')
+    ->execute();
+}
+
+/**
+ * Implements hook_user_delete().
+ */
+function pwa_user_delete($account) {
+  module_load_include('inc', 'pwa', 'pwa.push');
+  $sids = db_query('SELECT sid FROM {pwa_push_subscription} WHERE uid = :uid', [':uid' => $account->uid])->fetchCol();
+  pwa_push_delete_subscriptions($sids);
 }
 
 /**
@@ -219,6 +292,19 @@ function pwa_library_info() {
       ],
       'css' => [
         $path . '/css/pwa.install.css' => [],
+      ],
+    ],
+    'push' => [
+      'title' => 'PWA push notifications',
+      'version' => pwa_version(),
+      'js' => [
+        $path . '/js/push.js' => ['scope' => 'footer'],
+      ],
+      'css' => [
+        $path . '/css/pwa.install.css' => [],
+      ],
+      'dependencies' => [
+        ['pwa', 'register'],
       ],
     ],
   ];
@@ -403,6 +489,27 @@ function _pwa_serviceworker_file() {
       'count' => 10,
     ];
   }
+  module_load_include('inc', 'pwa', 'pwa.push');
+  if (pwa_push_enabled()) {
+    $manifest = pwa_file_data('manifest');
+    $icon = NULL;
+    foreach ($manifest['icons'] as $item) {
+      if (isset($item['sizes']) && $item['sizes'] === '192x192' && (!isset($item['purpose']) || $item['purpose'] === 'any')) {
+        $icon = $item['src'];
+      }
+    }
+    $settings['push'] = [
+      'messagesUrl' => url('pwa/push/messages'),
+      // Shown if the message can't be fetched: every push must show a
+      // notification.
+      'fallback' => [
+        'title' => $manifest['name'],
+        'body' => t('You have a new notification.'),
+        'url' => url('<front>', ['absolute' => TRUE]),
+        'icon' => $icon,
+      ],
+    ];
+  }
   backdrop_alter('pwa_serviceworker_data', $settings);
 
   // Scripts the service worker imports, in order.
@@ -414,6 +521,7 @@ function _pwa_serviceworker_file() {
     'workbox-strategies' => $path . '/js/workbox/workbox-strategies.prod.js',
     'workbox-expiration' => $path . '/js/workbox/workbox-expiration.prod.js',
     'cache' => $path . '/js/serviceworker/cache.js',
+    'push' => isset($settings['push']) ? $path . '/js/serviceworker/push.js' : NULL,
   ];
   backdrop_alter('pwa_serviceworker_script', $scripts);
   $import = [];
@@ -534,7 +642,48 @@ function pwa_preprocess_page(&$variables) {
       'path' => url('pwa/serviceworker/js'),
       'scope' => base_path(),
     ]], 'setting');
+
+    // Logging in or out clears the device's push subscription, so users who
+    // have subscribed before are quietly subscribed again.
+    module_load_include('inc', 'pwa', 'pwa.push');
+    if (pwa_push_access() && _pwa_push_has_subscribed()) {
+      _pwa_push_add_js();
+    }
   }
+}
+
+/**
+ * Whether the current user has a subscribed device.
+ */
+function _pwa_push_has_subscribed() {
+  $device = pwa_push_device_id();
+  if (!$device) {
+    return FALSE;
+  }
+  return (bool) db_query_range('SELECT 1 FROM {pwa_push_subscription} WHERE uid = :uid AND device = :device', 0, 1, [
+    ':uid' => $GLOBALS['user']->uid,
+    ':device' => $device,
+  ])->fetchField();
+}
+
+/**
+ * Add the push subscription script and its settings to the page, once.
+ */
+function _pwa_push_add_js() {
+  $added = &backdrop_static(__FUNCTION__);
+  if ($added) {
+    return;
+  }
+  $added = TRUE;
+  $keys = pwa_push_vapid_keys();
+  backdrop_add_library('pwa', 'push');
+  backdrop_add_js(['pwa' => ['push' => [
+    'url' => url('pwa/push/subscription'),
+    'token' => backdrop_get_token('pwa_push'),
+    'publicKey' => $keys['public'],
+    // Subscribe the device again if the browser still allows notifications.
+    'resubscribe' => _pwa_push_has_subscribed(),
+  ]]], 'setting');
 }
 
 /**
@@ -544,6 +693,10 @@ function pwa_block_info() {
   $blocks['install'] = [
     'info' => t('Install app'),
     'description' => t('A button to add the site to the home screen. It only appears when the browser can install the app, or on iPhone and iPad, and never inside the installed app.'),
+  ];
+  $blocks['push'] = [
+    'info' => t('Notifications'),
+    'description' => t('A button for logged-in users to turn push notifications on or off for their device.'),
   ];
   return $blocks;
 }
@@ -579,6 +732,9 @@ function pwa_block_configure($delta = '', $settings = []) {
  * Implements hook_block_view().
  */
 function pwa_block_view($delta = '', $settings = []) {
+  if ($delta == 'push') {
+    return _pwa_push_block_view();
+  }
   if ($delta != 'install' || !user_access('access pwa')) {
     return [];
   }
@@ -620,9 +776,45 @@ function pwa_block_view($delta = '', $settings = []) {
  */
 function pwa_preprocess_block(&$variables) {
   // Hide the whole block, title included, until the button is shown.
-  if ($variables['block']->module == 'pwa' && $variables['block']->delta == 'install') {
+  $hidden_blocks = ['install', 'push'];
+  if ($variables['block']->module == 'pwa' && in_array($variables['block']->delta, $hidden_blocks)) {
     $variables['attributes']['hidden'] = 'hidden';
   }
+}
+
+/**
+ * Build the Notifications block.
+ *
+ * @return array
+ *   The block, or an empty array if the user can't receive notifications.
+ */
+function _pwa_push_block_view() {
+  module_load_include('inc', 'pwa', 'pwa.push');
+  if (!user_access('access pwa') || !pwa_push_access()) {
+    return [];
+  }
+  _pwa_push_add_js();
+  $button = [
+    'type' => 'button',
+    'class' => ['button', 'pwa-push__button'],
+    'disabled' => 'disabled',
+  ];
+  $status = [
+    'class' => ['pwa-push__status'],
+    'aria-live' => 'polite',
+  ];
+
+  // Hidden until the script knows what the device supports.
+  $block['subject'] = NULL;
+  $block['content'] = [
+    '#type' => 'container',
+    '#attributes' => [
+      'class' => ['pwa-push'],
+      'hidden' => 'hidden',
+    ],
+    '#children' => '<button' . backdrop_attributes($button) . '>' . t('Turn on notifications') . '</button><p' . backdrop_attributes($status) . '></p>',
+  ];
+  return $block;
 }
 
 /**

@@ -82,5 +82,18 @@ function hook_pwa_serviceworker_script_alter(array &$scripts) {
 }
 
 /**
+ * Alter the push services the site may send notifications to.
+ *
+ * The site sends to whatever endpoint a browser gives it, so only these hosts
+ * are allowed. Add a host only for a push service you trust.
+ *
+ * @param string[] $hosts
+ *   Host names. A leading "*." matches any subdomain.
+ */
+function hook_pwa_push_hosts_alter(array &$hosts) {
+  $hosts[] = 'push.example.com';
+}
+
+/**
  * @} End of "addtogroup hooks".
  */

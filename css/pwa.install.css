@@ -4,10 +4,13 @@
  * that set display on blocks.
  */
 .block-pwa-install[hidden],
+.block-pwa-push[hidden],
+.pwa-push[hidden],
 .pwa-install[hidden],
 .pwa-install [hidden] {
   display: none !important;
 }
-.pwa-install__ios {
+.pwa-install__ios,
+.pwa-push__status {
   margin: 0.5em 0 0;
 }
