@@ -23,7 +23,7 @@ Configuration
 
 Go to **Configuration > System > Progressive Web App** (`admin/config/system/pwa`).
 
-- **Manifest:** app name, short name, description, colours, start page, orientation, display mode and icons (see below).
+- **Manifest:** app name, short name, description, colours, start page, orientation, display mode, the iPhone and iPad status bar, and icons (see below).
 - **Service worker:** cache version (change it to make every visitor fetch fresh files), automatic removal and debug messages.
 - **Caching:** paths that are never cached, how each type of file is cached, and the strategy for particular pages.
 - **Precaching:** pages and files to download when the service worker installs, so they work offline before they have been visited.
@@ -45,6 +45,22 @@ Upload one square PNG or JPEG, at least 512 x 512 pixels, on the Manifest tab. T
 Every icon is redrawn and saved as PNG, so nothing but the image itself is kept from the upload. SVG is not accepted: an SVG opened at its own URL can run script. The icons are saved in `files/pwa/icons/` with a new name each time, so devices fetch the new ones. Apple devices get the 192 pixel maskable icon, as they don't use transparency.
 
 Without an upload the Backdrop icons are used. Icons set in code with `hook_pwa_manifest_alter()` replace both.
+
+iPhone and iPad
+---------------
+
+Unless the display mode is Browser, pages also get the home screen web app tags: `apple-mobile-web-app-capable`, `mobile-web-app-capable`, the status bar style and `apple-mobile-web-app-title` (the short name). Safari takes most of the rest from the manifest. The status bar can be Default, Black or Translucent; with Translucent the page runs under the clock and battery, so the theme must leave room at the top. Splash screens are not generated.
+
+Install button
+--------------
+
+Place the **Install app** block (Layouts) where you want visitors to be offered the app; the block's visibility conditions decide which pages. It stays hidden until it can do something:
+
+- in browsers that can install the app (Chrome, Edge, Samsung Internet and others), it appears once the browser says the app is installable, and opens the browser's own install dialog;
+- on iPhone and iPad, which have no install dialog, it shows instructions for adding the app from the Share menu;
+- it never appears inside the installed app, or once the app has been installed.
+
+The button text and the iPhone and iPad instructions can be changed in the block's settings. Pages without the block leave installing to the browser.
 
 What gets cached
 ----------------

@@ -88,6 +88,23 @@ function pwa_admin_configuration_manifest($form, &$form_state) {
     '#default_value' => $config->get('pwa_display'),
   ];
 
+  $form['pwa_apple_status_bar_style'] = [
+    '#type' => 'select',
+    '#title' => t('Status bar on iPhone and iPad'),
+    '#options' => [
+      'default' => t('Default (white with dark text)'),
+      'black' => t('Black'),
+      'black-translucent' => t('Translucent (the page runs under the status bar)'),
+    ],
+    '#description' => t('How the status bar looks when the app is opened from the home screen. With Translucent, the top of the page sits behind the clock and battery, so the theme must leave room for it.'),
+    '#default_value' => $config->get('pwa_apple_status_bar_style'),
+    '#states' => [
+      'invisible' => [
+        ':input[name="pwa_display"]' => ['value' => 'browser'],
+      ],
+    ],
+  ];
+
   $form['icons'] = [
     '#type' => 'fieldset',
     '#title' => t('Icons'),

@@ -1,0 +1,13 @@
+/**
+ * @file
+ * Keep the install block hidden until the script shows it, even in themes
+ * that set display on blocks.
+ */
+.block-pwa-install[hidden],
+.pwa-install[hidden],
+.pwa-install [hidden] {
+  display: none !important;
+}
+.pwa-install__ios {
+  margin: 0.5em 0 0;
+}
