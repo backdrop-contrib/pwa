@@ -1,0 +1,43 @@
+/**
+ * @file
+ * Icon previews on the PWA manifest settings form.
+ */
+
+.pwa-icon-previews {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.5em;
+  align-items: flex-start;
+}
+
+.pwa-icon-preview {
+  margin: 0;
+  text-align: center;
+}
+
+.pwa-icon-preview__image {
+  display: inline-block;
+  width: 96px;
+  height: 96px;
+  margin: 0 0.25em;
+  overflow: hidden;
+  vertical-align: top;
+  /* A checkerboard shows which parts are transparent. */
+  background: repeating-conic-gradient(#ddd 0% 25%, #fff 0% 50%) 50% / 16px 16px;
+}
+
+.pwa-icon-preview__image img {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* The minimum safe zone: a circle 80% of the icon's width. */
+.pwa-icon-preview__image--circle {
+  clip-path: circle(40%);
+}
+
+.pwa-icon-preview figcaption {
+  margin-top: 0.25em;
+  font-size: 0.85em;
+}

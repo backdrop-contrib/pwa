@@ -262,10 +262,22 @@ function _pwa_manifest_file() {
     'scope' => base_path(),
     'orientation' => $config->get('pwa_orientation'),
     'display' => $config->get('pwa_display'),
+    'icons' => [],
+  ];
 
-    // Custom icons are set with hook_pwa_manifest_alter().
-    // @see pwa.api.php
-    'icons' => [
+  // Icons generated from the image uploaded on the Manifest tab.
+  foreach ((array) $config->get('pwa_icons') as $icon) {
+    $manifest['icons'][] = [
+      'src' => file_create_url($icon['uri']),
+      'sizes' => $icon['size'] . 'x' . $icon['size'],
+      'type' => 'image/png',
+      'purpose' => $icon['purpose'],
+    ];
+  }
+
+  // Otherwise the Backdrop icons shipped with the module.
+  if (!$manifest['icons']) {
+    $manifest['icons'] = [
       [
         'src' => file_create_url($path . '/assets/backdrop-192.png'),
         'sizes' => '192x192',
@@ -284,12 +296,34 @@ function _pwa_manifest_file() {
         'type' => 'image/svg+xml',
         'purpose' => 'any',
       ],
-    ],
-  ];
+    ];
+  }
 
+  // Modules and themes can still set their own icons.
+  // @see pwa.api.php
   backdrop_alter('pwa_manifest', $manifest);
 
   return $manifest;
+}
+
+/**
+ * File upload validator: the image must be square.
+ *
+ * @param File $file
+ *   The uploaded file.
+ *
+ * @return array
+ *   Error messages, if any.
+ */
+function pwa_validate_icon_square(File $file) {
+  $info = image_get_info($file->uri);
+  if ($info && $info['width'] !== $info['height']) {
+    return [t('The icon must be square; this image is %width x %height pixels.', [
+      '%width' => $info['width'],
+      '%height' => $info['height'],
+    ])];
+  }
+  return [];
 }
 
 /**
@@ -442,18 +476,25 @@ function pwa_preprocess_page(&$variables) {
     ],
   ], 'pwa_theme_color');
 
-  // Apple devices use this instead of the manifest icons.
+  // Apple devices use this instead of the manifest icons. They don't support
+  // transparency and round the corners themselves, so prefer the maskable
+  // icon, which is drawn on the background colour.
+  $apple_icon = NULL;
   foreach ($manifest['icons'] as $icon) {
     if (isset($icon['sizes']) && $icon['sizes'] === '192x192') {
-      backdrop_add_html_head([
-        '#tag' => 'link',
-        '#attributes' => [
-          'rel' => 'apple-touch-icon',
-          'href' => $icon['src'],
-        ],
-      ], 'pwa_apple_touch_icon');
-      break;
+      if (!$apple_icon || (isset($icon['purpose']) && $icon['purpose'] === 'maskable')) {
+        $apple_icon = $icon['src'];
+      }
     }
+  }
+  if ($apple_icon) {
+    backdrop_add_html_head([
+      '#tag' => 'link',
+      '#attributes' => [
+        'rel' => 'apple-touch-icon',
+        'href' => $apple_icon,
+      ],
+    ], 'pwa_apple_touch_icon');
   }
 
   if (user_access('access pwa')) {

@@ -9,7 +9,7 @@ Requirements
 ------------
 
 - **HTTPS.** Browsers only install service workers on secure sites (and on `localhost` for testing).
-- Icons of 192x192 and 512x512 pixels for the app to be installable. The module ships with Backdrop icons; set your own with `hook_pwa_manifest_alter()` (see `pwa.api.php`).
+- **The GD image library** (standard in PHP builds) to make icons from an uploaded image.
 
 Installation
 ------------
@@ -23,7 +23,7 @@ Configuration
 
 Go to **Configuration > System > Progressive Web App** (`admin/config/system/pwa`).
 
-- **Manifest:** app name, short name, description, colours, start page, orientation and display mode.
+- **Manifest:** app name, short name, description, colours, start page, orientation, display mode and icons (see below).
 - **Service worker:** cache version (change it to make every visitor fetch fresh files), automatic removal and debug messages.
 - **Caching:** paths that are never cached, how each type of file is cached, and the strategy for particular pages.
 - **Precaching:** pages and files to download when the service worker installs, so they work offline before they have been visited.
@@ -33,6 +33,18 @@ Permissions:
 - **Access Progressive Web App:** visitors with this get the service worker.
 - **Administer Progressive Web App manifest:** the Manifest tab.
 - **Administer Progressive Web App service worker:** the other tabs. Marked as restricted: what it sets runs in every visitor's browser.
+
+Icons
+-----
+
+Upload one square PNG or JPEG, at least 512 x 512 pixels, on the Manifest tab. The module makes:
+
+- 192 and 512 pixel icons, as uploaded (transparency kept);
+- 192 and 512 pixel **maskable** icons. Android crops these to a circle, squircle or other shape, so the icon is drawn smaller, centred on the background colour. Set how big with "Size of the icon in the maskable version"; the preview shows each maskable icon cropped to the 80% safe zone. If you have a maskable icon designed for this, upload it in the optional second field and it is used edge to edge.
+
+Every icon is redrawn and saved as PNG, so nothing but the image itself is kept from the upload. SVG is not accepted: an SVG opened at its own URL can run script. The icons are saved in `files/pwa/icons/` with a new name each time, so devices fetch the new ones. Apple devices get the 192 pixel maskable icon, as they don't use transparency.
+
+Without an upload the Backdrop icons are used. Icons set in code with `hook_pwa_manifest_alter()` replace both.
 
 What gets cached
 ----------------
@@ -93,6 +105,13 @@ License
 -------
 
 This project is GPL v2 or later software. See the LICENSE.txt file in this directory for the complete text.
+
+Security
+--------
+
+Reviewed on 28 November 2026 for the kinds of vulnerability reported in the Drupal security advisories of 7 October to 25 November 2026. Those advisories were for Drupal 10/11 and do not apply to Backdrop directly; this module was checked for the same classes of mistake.
+
+Please report security issues privately to security@backdropcms.org, not in the issue queue.
 
 Current Maintainers
 -------------------

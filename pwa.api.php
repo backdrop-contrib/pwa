@@ -21,9 +21,11 @@
  * @see https://developer.mozilla.org/en-US/docs/Web/Manifest
  */
 function hook_pwa_manifest_alter(array &$manifest) {
-  // Use your own icons. A 192x192 and a 512x512 icon are needed for the app
-  // to be installable. 'maskable' icons keep their important content inside
-  // the central 80% circle, so devices can crop them to any shape.
+  // Use your own icons. Usually it's simpler to upload one on the Manifest
+  // tab and let the module make them; setting them here replaces those.
+  // A 192x192 and a 512x512 icon are needed for the app to be installable.
+  // 'maskable' icons keep their important content inside the central 80%
+  // circle, so devices can crop them to any shape.
   $path = backdrop_get_path('theme', 'MY_THEME');
   $manifest['icons'] = [
     [
