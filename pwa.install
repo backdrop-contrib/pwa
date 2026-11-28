@@ -287,3 +287,14 @@ function pwa_update_1202() {
   }
   $config->save();
 }
+
+/**
+ * Add the status bar setting for iPhone and iPad.
+ */
+function pwa_update_1203() {
+  $config = config('pwa.settings');
+  if ($config->get('pwa_apple_status_bar_style') === NULL) {
+    $config->set('pwa_apple_status_bar_style', 'default');
+    $config->save();
+  }
+}

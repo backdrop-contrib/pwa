@@ -211,6 +211,16 @@ function pwa_library_info() {
         $path . '/js/autoreload.js' => ['scope' => 'footer'],
       ],
     ],
+    'install' => [
+      'title' => 'PWA install button',
+      'version' => pwa_version(),
+      'js' => [
+        $path . '/js/install.js' => ['scope' => 'footer'],
+      ],
+      'css' => [
+        $path . '/css/pwa.install.css' => [],
+      ],
+    ],
   ];
 }
 
@@ -497,6 +507,27 @@ function pwa_preprocess_page(&$variables) {
     ], 'pwa_apple_touch_icon');
   }
 
+  // Home screen web app tags, only when the app is not shown as a web page.
+  // Safari reads the manifest for most of this, but still needs these for
+  // the status bar, and older versions for full screen and the title.
+  if (in_array($manifest['display'], ['standalone', 'fullscreen', 'minimal-ui'])) {
+    $meta = [
+      'mobile-web-app-capable' => 'yes',
+      'apple-mobile-web-app-capable' => 'yes',
+      'apple-mobile-web-app-status-bar-style' => config_get('pwa.settings', 'pwa_apple_status_bar_style') ?: 'default',
+      'apple-mobile-web-app-title' => $manifest['short_name'],
+    ];
+    foreach ($meta as $name => $content) {
+      backdrop_add_html_head([
+        '#tag' => 'meta',
+        '#attributes' => [
+          'name' => $name,
+          'content' => $content,
+        ],
+      ], 'pwa_' . strtr($name, '-', '_'));
+    }
+  }
+
   if (user_access('access pwa')) {
     backdrop_add_library('pwa', 'register');
     backdrop_add_js(['pwa' => [
@@ -504,6 +535,107 @@ function pwa_preprocess_page(&$variables) {
       'scope' => base_path(),
     ]], 'setting');
   }
+}
+
+/**
+ * Implements hook_block_info().
+ */
+function pwa_block_info() {
+  $blocks['install'] = [
+    'info' => t('Install app'),
+    'description' => t('A button to add the site to the home screen. It only appears when the browser can install the app, or on iPhone and iPad, and never inside the installed app.'),
+  ];
+  return $blocks;
+}
+
+/**
+ * Implements hook_block_configure().
+ */
+function pwa_block_configure($delta = '', $settings = []) {
+  $form = [];
+  if ($delta == 'install') {
+    $defaults = _pwa_install_block_defaults();
+    $form['button_label'] = [
+      '#type' => 'textfield',
+      '#title' => t('Button text'),
+      '#default_value' => isset($settings['button_label']) ? $settings['button_label'] : '',
+      '#placeholder' => $defaults['button_label'],
+      '#description' => t('Leave empty for the default.'),
+      '#maxlength' => 64,
+    ];
+    $form['ios_instructions'] = [
+      '#type' => 'textarea',
+      '#title' => t('Instructions for iPhone and iPad'),
+      '#default_value' => isset($settings['ios_instructions']) ? $settings['ios_instructions'] : '',
+      '#placeholder' => $defaults['ios_instructions'],
+      '#description' => t('iPhone and iPad have no install prompt, so the button shows these instead. Plain text. Leave empty for the default.'),
+      '#rows' => 3,
+    ];
+  }
+  return $form;
+}
+
+/**
+ * Implements hook_block_view().
+ */
+function pwa_block_view($delta = '', $settings = []) {
+  if ($delta != 'install' || !user_access('access pwa')) {
+    return [];
+  }
+  $settings = array_filter($settings, 'is_string');
+  $settings = array_filter($settings, 'strlen') + _pwa_install_block_defaults();
+  $help_id = backdrop_html_id('pwa-install-ios');
+  $button = [
+    'type' => 'button',
+    'class' => ['button', 'pwa-install__button'],
+    'aria-controls' => $help_id,
+  ];
+  $help = [
+    'id' => $help_id,
+    'class' => ['pwa-install__ios'],
+    'hidden' => 'hidden',
+  ];
+
+  $markup = '<button' . backdrop_attributes($button) . '>' . check_plain($settings['button_label']) . '</button>';
+  $markup .= '<p' . backdrop_attributes($help) . '>' . check_plain($settings['ios_instructions']) . '</p>';
+
+  // Hidden until the script finds the browser can install the app.
+  $block['subject'] = NULL;
+  $block['content'] = [
+    '#type' => 'container',
+    '#attributes' => [
+      'class' => ['pwa-install'],
+      'hidden' => 'hidden',
+    ],
+    '#children' => $markup,
+    '#attached' => [
+      'library' => [['pwa', 'install']],
+    ],
+  ];
+  return $block;
+}
+
+/**
+ * Implements hook_preprocess_block().
+ */
+function pwa_preprocess_block(&$variables) {
+  // Hide the whole block, title included, until the button is shown.
+  if ($variables['block']->module == 'pwa' && $variables['block']->delta == 'install') {
+    $variables['attributes']['hidden'] = 'hidden';
+  }
+}
+
+/**
+ * Default text for the install block.
+ *
+ * @return array
+ *   The button label and the iPhone and iPad instructions.
+ */
+function _pwa_install_block_defaults() {
+  return [
+    'button_label' => t('Install app'),
+    'ios_instructions' => t('To install, tap the Share button, then "Add to Home Screen".'),
+  ];
 }
 
 /**

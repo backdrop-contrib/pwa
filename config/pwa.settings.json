@@ -8,6 +8,7 @@
     "pwa_start_url": "/",
     "pwa_orientation": "portrait",
     "pwa_display": "standalone",
+    "pwa_apple_status_bar_style": "default",
     "pwa_icon_fid": 0,
     "pwa_icon_maskable_fid": 0,
     "pwa_icon_maskable_scale": 70,
