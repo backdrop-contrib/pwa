@@ -63,6 +63,100 @@ function pwa_requirements($phase) {
 }
 
 /**
+ * Implements hook_schema().
+ */
+function pwa_schema() {
+  $schema['pwa_push_subscription'] = [
+    'description' => 'Devices subscribed to push notifications.',
+    'fields' => [
+      'sid' => [
+        'type' => 'serial',
+        'unsigned' => TRUE,
+        'not null' => TRUE,
+      ],
+      'uid' => [
+        'description' => 'The user the device belongs to.',
+        'type' => 'int',
+        'unsigned' => TRUE,
+        'not null' => TRUE,
+        'default' => 0,
+      ],
+      'endpoint' => [
+        'description' => 'The push service URL for the device.',
+        'type' => 'varchar',
+        'length' => 1024,
+        'not null' => TRUE,
+        'default' => '',
+      ],
+      'endpoint_hash' => [
+        'description' => 'SHA-256 of the endpoint, for lookups.',
+        'type' => 'char',
+        'length' => 64,
+        'not null' => TRUE,
+        'default' => '',
+      ],
+      'device' => [
+        'description' => 'The browser it was made in, from the pwa_device cookie.',
+        'type' => 'char',
+        'length' => 32,
+        'not null' => TRUE,
+        'default' => '',
+      ],
+      'created' => [
+        'type' => 'int',
+        'not null' => TRUE,
+        'default' => 0,
+      ],
+      'last_used' => [
+        'description' => 'When the push service last accepted a push.',
+        'type' => 'int',
+        'not null' => TRUE,
+        'default' => 0,
+      ],
+    ],
+    'primary key' => ['sid'],
+    'unique keys' => [
+      'endpoint_hash' => ['endpoint_hash'],
+    ],
+    'indexes' => [
+      'uid_device' => ['uid', 'device'],
+    ],
+  ];
+  $schema['pwa_push_message'] = [
+    'description' => 'Push messages waiting for a device to fetch them.',
+    'fields' => [
+      'mid' => [
+        'type' => 'serial',
+        'unsigned' => TRUE,
+        'not null' => TRUE,
+      ],
+      'sid' => [
+        'description' => 'The subscription the message is for.',
+        'type' => 'int',
+        'unsigned' => TRUE,
+        'not null' => TRUE,
+      ],
+      'data' => [
+        'description' => 'The notification, as JSON.',
+        'type' => 'text',
+        'not null' => TRUE,
+      ],
+      'created' => [
+        'type' => 'int',
+        'not null' => TRUE,
+        'default' => 0,
+      ],
+    ],
+    'primary key' => ['mid'],
+    'indexes' => [
+      'sid' => ['sid', 'mid'],
+      'created' => ['created'],
+    ],
+  ];
+  return $schema;
+}
+
+/**
  * Implements hook_install().
  */
 function pwa_install() {
@@ -91,6 +185,7 @@ function pwa_uninstall() {
   file_unmanaged_delete_recursive('public://pwa/icons');
 
   $config->delete();
+  state_del('pwa_push_vapid');
   cache_clear_all('pwa:', 'cache', TRUE);
   // Remove the manifest file left by 1.x, if it is still there.
   file_unmanaged_delete('public://pwa/manifest.json');
@@ -297,4 +392,24 @@ function pwa_update_1203() {
     $config->set('pwa_apple_status_bar_style', 'default');
     $config->save();
   }
+}
+
+/**
+ * Add the tables and settings for push notifications.
+ */
+function pwa_update_1204() {
+  $schema = pwa_schema();
+  foreach (['pwa_push_subscription', 'pwa_push_message'] as $table) {
+    if (!db_table_exists($table)) {
+      db_create_table($table, $schema[$table]);
+    }
+  }
+  $config = config('pwa.settings');
+  if ($config->get('pwa_push_subject') === NULL) {
+    $config->set('pwa_push_subject', '');
+  }
+  if ($config->get('pwa_push_ttl') === NULL) {
+    $config->set('pwa_push_ttl', 86400);
+  }
+  $config->save();
 }

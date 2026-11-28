@@ -62,6 +62,28 @@ Place the **Install app** block (Layouts) where you want visitors to be offered 
 
 The button text and the iPhone and iPad instructions can be changed in the block's settings. Pages without the block leave installing to the browser.
 
+Push notifications
+------------------
+
+For logged-in users. On the **Push notifications** tab, generate the keys and enter a contact (`mailto:` or `https://`) for the push services. Give roles the **Receive push notifications** permission and place the **Notifications** block, which turns notifications on or off for the device. Other modules send them:
+
+```php
+module_load_include('inc', 'pwa', 'pwa.push');
+pwa_push_send([$uid], [
+  'title' => t('New booking'),
+  'body' => t('Pitch 12, 3 nights'),
+  'url' => 'node/42',
+]);
+```
+
+How it works: the push carries no data, so nothing is encrypted and no extra library is needed; the VAPID header is signed with PHP's openssl. The message waits on the site, and the service worker fetches it with the user's session after the push wakes it, so only that user can read it. Pushes are only sent to the known push services (Google, Mozilla, Apple, Microsoft); add others with `hook_pwa_push_hosts_alter()`. Sending happens during the request, one device at a time, so send to large groups from cron or a queue.
+
+- The private key is kept in the database (state), not in config. To keep it in settings.php: `$settings['pwa_push_vapid'] = ['public' => '...', 'private' => '...'];`.
+- Logging in or out clears the device's subscription (the module sends `Clear-Site-Data`). Users who had notifications on are subscribed again on their next page, without being asked, as long as the browser still allows notifications.
+- On iPhone and iPad, notifications only work in the installed app (iOS 16.4 or later); the block says so.
+- On Android, notifications from web apps go to the notification shade with a sound, but don't pop up on screen. Only the user can change that, on their phone: long-press the app's icon, then **App info > Notifications**, tap the site's notification category and turn on **Pop on screen** (on some phones, choose **Alert** or "Show as pop-up"). In Chrome without installing, it's under **Chrome > Settings > Notifications > Sites**.
+- On Windows, PHP may not find `openssl.cnf` when generating keys. The module tries the copy that comes with PHP; otherwise set `OPENSSL_CONF`.
+
 What gets cached
 ----------------
 
