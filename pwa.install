@@ -80,7 +80,17 @@ function pwa_install() {
  * Implements hook_uninstall().
  */
 function pwa_uninstall() {
-  config('pwa.settings')->delete();
+  // Release the uploaded icons (cron then deletes them) and remove the
+  // generated ones.
+  $config = config('pwa.settings');
+  foreach (['pwa_icon_fid', 'pwa_icon_maskable_fid'] as $key) {
+    if (($fid = $config->get($key)) && ($file = file_load($fid))) {
+      file_usage_delete($file, 'pwa', 'config', 1);
+    }
+  }
+  file_unmanaged_delete_recursive('public://pwa/icons');
+
+  $config->delete();
   cache_clear_all('pwa:', 'cache', TRUE);
   // Remove the manifest file left by 1.x, if it is still there.
   file_unmanaged_delete('public://pwa/manifest.json');
@@ -255,4 +265,25 @@ function pwa_update_1201() {
     ]);
     user_role_revoke_permissions($role_name, ['administer pwa']);
   }
+}
+
+/**
+ * Add the settings for uploaded icons.
+ */
+function pwa_update_1202() {
+  $config = config('pwa.settings');
+  $defaults = [
+    'pwa_icon_fid' => 0,
+    'pwa_icon_maskable_fid' => 0,
+    'pwa_icon_maskable_scale' => 70,
+  ];
+  foreach ($defaults as $key => $default) {
+    if ($config->get($key) === NULL) {
+      $config->set($key, $default);
+    }
+  }
+  if (!is_array($config->get('pwa_icons'))) {
+    $config->set('pwa_icons', []);
+  }
+  $config->save();
 }

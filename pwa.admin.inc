@@ -88,36 +88,112 @@ function pwa_admin_configuration_manifest($form, &$form_state) {
     '#default_value' => $config->get('pwa_display'),
   ];
 
-  $rows = [];
-  foreach (_pwa_manifest_file()['icons'] as $icon) {
-    $rows[] = [
-      check_plain(isset($icon['sizes']) ? $icon['sizes'] : ''),
-      check_plain(isset($icon['type']) ? $icon['type'] : ''),
-      check_plain(isset($icon['purpose']) ? $icon['purpose'] : ''),
-      theme('image', [
-        'uri' => $icon['src'],
-        'width' => 48,
-        'height' => 48,
-        'alt' => '',
-      ]),
-    ];
-  }
   $form['icons'] = [
     '#type' => 'fieldset',
     '#title' => t('Icons'),
-    '#description' => t('Set your own icons with <code>hook_pwa_manifest_alter()</code>; see <code>pwa.api.php</code>. A 192x192 and a 512x512 icon are needed for the app to be installable.'),
-    '#collapsible' => TRUE,
-    '#collapsed' => TRUE,
+    '#description' => t('Upload one square image and the module makes the icons the app needs: 192 and 512 pixels, plain and "maskable". Without an upload the Backdrop icons are used.'),
   ];
-  $form['icons']['table'] = [
-    '#theme' => 'table',
-    '#header' => [t('Size'), t('Type'), t('Purpose'), t('Icon')],
-    '#rows' => $rows,
+  $validators = [
+    'file_validate_extensions' => ['png jpg jpeg'],
+    'file_validate_is_image' => [],
+    // Larger images are scaled down on upload.
+    'file_validate_image_resolution' => ['2048x2048', '512x512'],
+    'pwa_validate_icon_square' => [],
+  ];
+  $form['icons']['pwa_icon_fid'] = [
+    '#type' => 'managed_file',
+    '#title' => t('App icon'),
+    '#description' => t('A square PNG or JPEG, at least 512 x 512 pixels. Use a PNG with a transparent background if the icon is not itself square.'),
+    '#upload_location' => 'public://pwa/source',
+    '#upload_validators' => $validators,
+    '#default_value' => $config->get('pwa_icon_fid'),
+  ];
+  $form['icons']['pwa_icon_maskable_scale'] = [
+    '#type' => 'number',
+    '#title' => t('Size of the icon in the maskable version'),
+    '#description' => t('Android crops maskable icons to a circle, squircle or other shape, so the icon is drawn smaller on the background colour. Only the middle 80% (a circle) is safe from cropping; check the circles below.'),
+    '#min' => 40,
+    '#max' => 100,
+    '#step' => 5,
+    '#field_suffix' => '%',
+    '#default_value' => $config->get('pwa_icon_maskable_scale'),
+  ];
+  $form['icons']['pwa_icon_maskable_fid'] = [
+    '#type' => 'managed_file',
+    '#title' => t('Maskable icon (optional)'),
+    '#description' => t('If you have a maskable version of your icon, designed with the important part inside the middle 80%, upload it here instead. It is used edge to edge.'),
+    '#upload_location' => 'public://pwa/source',
+    '#upload_validators' => $validators,
+    '#default_value' => $config->get('pwa_icon_maskable_fid'),
   ];
 
+  $previews = [];
+  foreach (_pwa_manifest_file()['icons'] as $icon) {
+    $purpose = isset($icon['purpose']) ? $icon['purpose'] : 'any';
+    $image = theme('image', [
+      'uri' => $icon['src'],
+      'width' => 96,
+      'height' => 96,
+      'alt' => '',
+    ]);
+    $preview = '<span class="pwa-icon-preview__image">' . $image . '</span>';
+    if ($purpose === 'maskable') {
+      $preview .= '<span class="pwa-icon-preview__image pwa-icon-preview__image--circle">' . $image . '</span>';
+    }
+    $caption = (isset($icon['sizes']) ? $icon['sizes'] : '') . ' ' . $purpose;
+    $preview .= '<figcaption>' . check_plain($caption) . '</figcaption>';
+    $previews[] = '<figure class="pwa-icon-preview">' . $preview . '</figure>';
+  }
+  $form['icons']['preview'] = [
+    '#type' => 'item',
+    '#title' => t('Current icons'),
+    '#markup' => '<div class="pwa-icon-previews">' . implode('', $previews) . '</div>',
+    '#description' => t('Maskable icons are also shown cropped to a circle, the tightest shape a device may use. Icons set in code with <code>hook_pwa_manifest_alter()</code> replace these.'),
+  ];
+  $form['#attached']['css'][] = backdrop_get_path('module', 'pwa') . '/css/pwa.admin.css';
+
   $form = system_settings_form($form);
+  array_unshift($form['#submit'], 'pwa_admin_configuration_manifest_files_submit');
+  $form['#submit'][] = 'pwa_admin_configuration_manifest_icons_submit';
   $form['#submit'][] = 'pwa_admin_clear_cache';
   return $form;
+}
+
+/**
+ * Form submission handler: record which uploaded files the module uses.
+ *
+ * Runs before the settings are saved, so the previous file IDs are still in
+ * config.
+ */
+function pwa_admin_configuration_manifest_files_submit($form, &$form_state) {
+  $config = config('pwa.settings');
+  $values = &$form_state['values'];
+  $values['pwa_icon_maskable_scale'] = (int) $values['pwa_icon_maskable_scale'];
+  foreach (['pwa_icon_fid', 'pwa_icon_maskable_fid'] as $key) {
+    $old = (int) $config->get($key);
+    $new = (int) $values[$key];
+    $values[$key] = $new;
+    if ($old === $new) {
+      continue;
+    }
+    // Releasing the last usage marks the old file temporary; cron deletes it.
+    if ($old && ($file = file_load($old))) {
+      file_usage_delete($file, 'pwa', 'config', 1);
+    }
+    if ($new && ($file = file_load($new))) {
+      file_usage_add($file, 'pwa', 'config', 1);
+    }
+  }
+}
+
+/**
+ * Form submission handler: generate the icons from the saved settings.
+ */
+function pwa_admin_configuration_manifest_icons_submit($form, &$form_state) {
+  module_load_include('inc', 'pwa', 'pwa.icons');
+  if (!pwa_icons_generate()) {
+    backdrop_set_message(t('The icons could not be generated. Check that the GD image library is installed and that the public files directory is writable.'), 'error');
+  }
 }
 
 /**

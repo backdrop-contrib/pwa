@@ -3,5 +3,6 @@ description = Makes the site a Progressive Web App: installable, with offline pa
 backdrop = 1.x
 type = module
 package = System
+dependencies[] = file
 
 configure = admin/config/system/pwa
